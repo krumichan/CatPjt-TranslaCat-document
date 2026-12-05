@@ -1,0 +1,69 @@
+worker_processes 1;
+pid /run/document-nginx/nginx.pid;
+error_log /dev/stderr crit;
+worker_rlimit_core 0;
+
+events {
+    worker_connections 64;
+}
+
+http {
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /spool/client;
+    proxy_temp_path /spool/response;
+    fastcgi_temp_path /spool/fastcgi;
+    scgi_temp_path /spool/scgi;
+    uwsgi_temp_path /spool/uwsgi;
+
+    # HTTPS origin は合意した UI origin 一つをこの設定で置換する。
+    map $http_origin $document_ui_origin {
+        default "";
+        "${DOCUMENT_WEB_ORIGIN}" $http_origin;
+    }
+
+    server {
+        listen 8443 ssl;
+        server_name ${DOCUMENT_HTTPS_HOST};
+        ssl_certificate /etc/document-tls/cert.pem;
+        ssl_certificate_key /etc/document-tls/key.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_tickets off;
+
+        client_max_body_size 12m;
+        client_body_timeout 20s;
+        send_timeout 25s;
+        error_page 413 = @too_large;
+        error_page 502 504 = @unavailable;
+
+        location = /api/v1/document-translations {
+            include /etc/nginx/document-proxy.conf;
+        }
+
+        location ^~ /api/v1/document-translations/ {
+            include /etc/nginx/document-proxy.conf;
+        }
+
+        location / {
+            return 404;
+        }
+
+        location @too_large {
+            default_type application/json;
+            add_header Access-Control-Allow-Origin $document_ui_origin always;
+            add_header Vary Origin always;
+            add_header Cache-Control no-store always;
+            return 413 '{"code":"FILE_TOO_LARGE","message":"FILE_TOO_LARGE"}';
+        }
+
+        location @unavailable {
+            default_type application/json;
+            add_header Access-Control-Allow-Origin $document_ui_origin always;
+            add_header Access-Control-Expose-Headers Retry-After always;
+            add_header Vary Origin always;
+            add_header Cache-Control no-store always;
+            add_header Retry-After 5 always;
+            return 503 '{"code":"SERVICE_UNAVAILABLE","message":"SERVICE_UNAVAILABLE"}';
+        }
+    }
+}
