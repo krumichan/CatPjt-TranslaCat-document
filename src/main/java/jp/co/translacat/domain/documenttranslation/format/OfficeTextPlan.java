@@ -85,6 +85,7 @@ final class OfficeTextPlan {
 
     // 실제 대상 셀이 같은 공유 문자열을 재사용하더라도 입력 한도에서 제외하지 않는다.
     void charge(Usage usage) throws IOException {
+        // 개별 조각의 재사용 여부와 별개로 참조 위치가 차지하는 분량을 먼저 누적한다.
         totalSegments += usage.segments();
         totalCodePoints += usage.codePoints();
         if (totalSegments > MAX_SEGMENTS) {
@@ -117,19 +118,25 @@ final class OfficeTextPlan {
         return List.copyOf(warnings);
     }
 
-    // 모델이 누락하거나 추가한 조각을 거절한 뒤, 허용된 기존 노드와 파트에만 결과를 반영한다.
+    // 계획과 조각 ID가 정확히 일치하는 번역을 기존 노드에 반영하고, 글자 배치 등 검수 경고를 반환한다.
+    // 누락·추가 조각과 XML에 넣을 수 없는 문자열은 적용 전에 거부한다.
     List<Warning> apply(Map<String, String> translated) throws IOException {
         if (translated == null || !originals.keySet().equals(translated.keySet())) {
             throw new IOException("Office translation pieces do not match the plan");
         }
+
+        // 하나라도 잘못된 번역이 있으면 문서 노드를 변경하지 않도록, 모든 조각을 먼저 검사한다.
         for (var result : translated.entrySet()) {
             String value = result.getValue();
-            if (value == null || value.isBlank() || value.length() > 32_768
+            if (value == null
+                    || value.isBlank()
+                    || value.length() > 32_768
                     || !value.codePoints().allMatch(OfficeTextPlan::isXmlCharacter)) {
                 throw new IOException("Office translation contains an invalid text piece");
             }
         }
 
+        // 기존 요소별 조각 순서로 문장을 다시 만든다. 실제로 바뀐 그룹만 형식 조정에 넘긴다.
         for (TextGroup group : groups) {
             int translatedLength = 0;
             boolean changed = false;
@@ -155,6 +162,7 @@ final class OfficeTextPlan {
             }
         }
 
+        // 전체 모양을 측정하는 콜백은 모든 그룹의 번역과 개별 형식 보정이 끝난 뒤 실행한다.
         for (ChangedAction action : afterTranslationActions) {
             action.apply();
         }
@@ -195,6 +203,7 @@ final class OfficeTextPlan {
             return List.of(source);
         }
 
+        // 서식 조각이 한도에 맞지 않을 때만 문장 단위로 나눈다. 문장 하나가 넘치면 임의로 자르지 않고 거부한다.
         List<String> sentences = new ArrayList<>();
         BreakIterator iterator = BreakIterator.getSentenceInstance(Locale.ROOT);
         iterator.setText(source);
@@ -206,6 +215,7 @@ final class OfficeTextPlan {
                         DocumentFormatPort.Rejection.DOCUMENT_UNIT_TEXT_LIMIT,
                         "Office translation contains an oversized sentence");
             }
+
             sentences.add(source.substring(start, end));
             start = end;
         }

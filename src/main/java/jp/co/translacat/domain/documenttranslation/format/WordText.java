@@ -34,9 +34,11 @@ final class WordText {
             throw new IOException("Word document body is missing");
         }
 
+        // 본문을 먼저 수집하고, 이어서 읽는 머리말·꼬리말도 같은 문단·표 제한에 합산한다.
         Counts counts = new Counts();
         new Story(parts, plan, main, "body", doc, counts).collect(body);
 
+        // 현재 섹션이 참조하는 파트만 방문한다. 여러 섹션이 쓰는 동일 파트는 다시 번역하지 않는다.
         Set<String> stories = new HashSet<>();
         var sections = body.getElementsByTagNameNS(WORD, "sectPr");
         for (int index = 0; index < sections.getLength(); index++) {
@@ -44,6 +46,7 @@ final class WordText {
             if (!activeSection(section, body)) {
                 continue;
             }
+
             for (Element reference : children(section)) {
                 if (is(reference, WORD, "headerReference")) {
                     collectReference(parts, plan, main, stories, reference, "header", "hdr", counts);
@@ -75,11 +78,13 @@ final class WordText {
             return;
         }
 
+        // 이미 본 파트를 건너뛴 후에만 XML을 열어 같은 링크를 여러 섹션이 쓸 때 중복 검사와 계산을 피한다.
         Document doc = parts.xml(part);
         Element story = doc.getDocumentElement();
         if (!is(story, WORD, root)) {
             throw new IOException("Word header or footer has an unexpected root");
         }
+
         new Story(parts, plan, part, type + ":" + stories.size(), doc, counts).collect(story);
     }
 
@@ -117,6 +122,8 @@ final class WordText {
         private void collect(Element container) throws IOException {
             int previousFields = fields;
             walk(container);
+
+            // 탐색 전후 필드 깊이가 맞아야 한다. 닫히지 않은 필드를 다음 스토리까지 이어서 해석하지 않는다.
             if (fields != previousFields) {
                 throw new IOException("Word story has an unclosed complex field");
             }
@@ -124,6 +131,7 @@ final class WordText {
 
         // 중첩 표 셀을 문서 순서로 읽어 번역과 구조 한도를 적용한다.
         private void walk(Element container) throws IOException {
+            // DOM의 자식 순서로 내려가야 발행 시 같은 주소를 다시 찾을 수 있다. 허용 구조에 대해서만 깊이를 늘린다.
             for (Element element : children(container)) {
                 if (is(element, WORD, "p")) {
                     if (++counts.paragraphs > MAX_PARAGRAPHS) {
@@ -131,12 +139,14 @@ final class WordText {
                                 DocumentFormatPort.Rejection.DOCUMENT_WORD_PARAGRAPH_LIMIT,
                                 "Word paragraph limit exceeded");
                     }
+
                     paragraph(element, location + "/p:" + ++paragraphs);
                 } else if (is(element, WORD, "tbl")) {
                     if (++counts.tables > MAX_TABLES) {
                         throw new DocumentFormatPort.Rejected(
                                 DocumentFormatPort.Rejection.DOCUMENT_WORD_TABLE_LIMIT, "Word table limit exceeded");
                     }
+
                     walk(element);
                 } else if (is(element, WORD, "tr") || is(element, WORD, "tc")) {
                     walk(element);
@@ -152,6 +162,7 @@ final class WordText {
             for (Element element : children(paragraph)) {
                 if (is(element, WORD, "r")) {
                     run(element, address, group);
+                // 링크 전후의 일반 텍스트와 링크 안의 텍스트를 각각 묶어 링크 대상과 서식을 유지한다.
                 } else if (is(element, WORD, "hyperlink")) {
                     flush(group, address);
                     for (Element run : children(element, WORD, "r")) {
@@ -174,6 +185,8 @@ final class WordText {
             Element vanish = child(properties, WORD, "vanish");
             boolean hidden = vanish != null && (vanish.getAttributeNS(WORD, "val").isEmpty()
                     || OfficeParts.enabled(vanish.getAttributeNS(WORD, "val")));
+
+            // 표시할 텍스트를 모으다가 필드·줄바꿈·숨김 내용이 나오면 이전 그룹을 먼저 확정한다.
             for (Element token : children(run)) {
                 if (is(token, WORD, "rPr")) {
                     continue;
@@ -184,6 +197,7 @@ final class WordText {
                 }
 
                 flush(group, address);
+                // 현재 필드 깊이는 다음 텍스트의 수집 여부에 영향을 주므로 DOM 순서로 갱신한다.
                 if (is(token, WORD, "fldChar")) {
                     switch (token.getAttributeNS(WORD, "fldCharType")) {
                         case "begin" -> fields++;
@@ -191,6 +205,7 @@ final class WordText {
                             if (fields == 0) {
                                 throw new IOException("Word complex field has no start marker");
                             }
+
                             fields--;
                         }
                         default -> { }

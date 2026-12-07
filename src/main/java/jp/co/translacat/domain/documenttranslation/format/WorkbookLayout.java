@@ -42,6 +42,7 @@ final class WorkbookLayout {
         if (!text.multiline() && text.longestLine() <= width) {
             return;
         }
+
         plan.warn("LAYOUT_REVIEW", location);
         if (!autoHeight || width <= 0 || text.customRun()) {
             return;
@@ -66,16 +67,20 @@ final class WorkbookLayout {
             return null;
         }
 
+        // 외부 관계나 중복 관계를 거른 뒤 스타일 목록의 선언 수와 실제 요소 수를 대조한다.
         try {
             String part = relations.getFirst().target();
             Document document = parts.xml(part);
             Element root = document.getDocumentElement();
             Element cellStyles = child(root, SHEET, "cellXfs");
             List<Element> formats = children(cellStyles, SHEET, "xf");
-            if (!is(root, SHEET, "styleSheet") || formats.isEmpty() || formats.size() != children(cellStyles).size()
+            if (!is(root, SHEET, "styleSheet")
+                    || formats.isEmpty()
+                    || formats.size() != children(cellStyles).size()
                     || number(cellStyles.getAttribute("count"), formats.size()) != formats.size()) {
                 return null;
             }
+
             List<Element> bases = children(child(root, SHEET, "cellStyleXfs"), SHEET, "xf");
             return new Styles(part, document, cellStyles, formats, bases);
         } catch (IOException ignored) {
@@ -93,6 +98,8 @@ final class WorkbookLayout {
             if (run.getParentNode() instanceof Element parent && is(parent, SHEET, "r")) {
                 customRun |= child(parent, SHEET, "rPr") != null;
             }
+
+            // 같은 셀의 run 경계를 이어 읽되 명시 개행에서만 줄 너비를 확정한다.
             String value = run.getTextContent();
             for (int offset = 0; offset < value.length(); ) {
                 int character = value.codePointAt(offset);
@@ -181,6 +188,7 @@ final class WorkbookLayout {
                     supported = false;
                     break;
                 }
+
                 Arrays.fill(widths, first, last + 1, columnWidth);
                 if (number(column.getAttribute("style"), 0) != 0) {
                     styled.set(first, last + 1);
@@ -230,12 +238,15 @@ final class WorkbookLayout {
             if (index < 0 || index >= originals.size()) {
                 return;
             }
+
+            // 같은 원래 스타일에는 이전에 만든 복사본을 재사용한다. 복제가 안 되면 셀을 변경하지 않는다.
             Integer target = wrapped.get(index);
             if (target == null) {
                 target = append(index);
                 if (target == null) {
                     return;
                 }
+
                 wrapped.put(index, target);
             }
             cell.setAttribute("s", Integer.toString(target));
@@ -250,6 +261,7 @@ final class WorkbookLayout {
                 return null;
             }
 
+            // 원본 스타일과 호환되는 경우만 복제하고, 복사본의 줄바꿈 정렬을 수정한다.
             Element copy = (Element) source.cloneNode(true);
             alignment = child(copy, SHEET, "alignment");
             if (alignment == null) {
@@ -271,19 +283,24 @@ final class WorkbookLayout {
         private boolean simpleFormat(Element source, Element alignment) {
             int format = number(source.getAttribute("numFmtId"), 0);
             int base = number(source.getAttribute("xfId"), 0);
-            if ((format != 0 && format != 49) || base < 0 || (source.hasAttribute("xfId") && base >= bases.size())
+            if ((format != 0 && format != 49)
+                    || base < 0
+                    || (source.hasAttribute("xfId") && base >= bases.size())
                     || (base < bases.size() && child(bases.get(base), SHEET, "alignment") != null)) {
                 return false;
             }
             if (alignment == null) {
                 return true;
             }
+
+            // 상속 스타일이 없는 형식에만 직접 정렬을 검토한다. 알 수 없는 속성이 있으면 원본 정렬을 유지한다.
             String apply = source.getAttribute("applyAlignment");
             if ((!apply.isEmpty() && !enabled(apply)) || enabled(alignment.getAttribute("wrapText"))
                     || !HORIZONTAL.contains(alignment.getAttribute("horizontal"))
                     || !VERTICAL.contains(alignment.getAttribute("vertical"))) {
                 return false;
             }
+
             int supportedAttributes = (alignment.hasAttribute("horizontal") ? 1 : 0)
                     + (alignment.hasAttribute("vertical") ? 1 : 0) + (alignment.hasAttribute("wrapText") ? 1 : 0);
             return alignment.getAttributes().getLength() == supportedAttributes;
