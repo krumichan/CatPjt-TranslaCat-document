@@ -34,6 +34,7 @@ final class SlideText {
                     DocumentFormatPort.Rejection.DOCUMENT_SLIDE_LIMIT, "PowerPoint slide limit exceeded");
         }
 
+        // 슬라이드 관계에서 실제 XML 파트를 찾고 패키지 파일명에 관계없이 원래 발표 순서로 수집한다.
         Set<String> visited = new HashSet<>();
         for (int index = 0; index < slides.size(); index++) {
             String id = slides.get(index).getAttributeNS(OfficeParts.OFFICE_REL_ATTRIBUTE, "id");
@@ -41,12 +42,14 @@ final class SlideText {
             if (!visited.add(part.toLowerCase(Locale.ROOT))) {
                 throw new IOException("PowerPoint registers the same slide several times");
             }
+
             Document doc = parts.xml(part);
             Element slide = doc.getDocumentElement();
             if (!is(slide, PRESENTATION, "sld")) {
                 throw new IOException("Invalid PowerPoint slide root");
             }
 
+            // XML 파트가 올바른지 확인한 뒤에만 표시 여부로 번역 대상에서 제외한다.
             String show = slide.getAttribute("show");
             if (!show.equals("0") && !show.equalsIgnoreCase("false")) {
                 Element core = child(slide, PRESENTATION, "cSld");
@@ -79,6 +82,7 @@ final class SlideText {
             for (Element shape : children(tree)) {
                 if (is(shape, PRESENTATION, "sp")) {
                     String address = location + "/shape:" + ++shapes;
+                    // 주소를 먼저 배정해 숨김 도형을 제외해도 이후 도형의 번호가 바뀌지 않게 한다.
                     if (!hidden(shape, "nvSpPr")) {
                         Element body = child(shape, PRESENTATION, "txBody");
                         paragraphs(body, address);
@@ -107,6 +111,7 @@ final class SlideText {
                 return;
             }
 
+            // 병합으로 생긴 연속 셀도 원래 열 번호에 반영하되, 그 셀의 텍스트를 중복 수집하지 않는다.
             int rowIndex = 0;
             for (Element row : children(table, DRAWING, "tr")) {
                 rowIndex++;
@@ -141,6 +146,7 @@ final class SlideText {
                         flush(group, paragraphAddress);
                     }
                 }
+                // 문단 끝에서 마지막 텍스트를 확정해 다음 문단의 서식과 섞지 않는다.
                 flush(group, paragraphAddress);
             }
         }
