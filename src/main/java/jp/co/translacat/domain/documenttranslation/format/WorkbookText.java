@@ -51,6 +51,7 @@ final class WorkbookText {
                     DocumentFormatPort.Rejection.DOCUMENT_SHEET_LIMIT, "Excel worksheet limit exceeded");
         }
 
+        // 시트가 참조하는 공유 문자열의 원래 인덱스를 먼저 고정한 뒤 문서 순서대로 시트를 읽는다.
         SharedStrings shared = readSharedStrings(parts, main);
         WorkbookText collection = new WorkbookText(parts, plan, shared, main);
         Set<String> visited = new HashSet<>();
@@ -67,6 +68,7 @@ final class WorkbookText {
                 plan.warn("UNSUPPORTED_CONTENT", location);
                 continue;
             }
+
             String part = relation.target();
             if (!visited.add(part.toLowerCase(Locale.ROOT))) {
                 throw new IOException("Excel registers the same worksheet several times");
@@ -88,12 +90,15 @@ final class WorkbookText {
             if (table != null || relation.external()) {
                 throw new IOException("Excel shared strings relationship is invalid");
             }
+
+            // 관계가 하나이고 내부 파트를 가리키는 것을 확인한 후에만 원본 목록을 연다.
             String part = relation.target();
             Document document = parts.xml(part);
             Element root = document.getDocumentElement();
             if (!is(root, SHEET, "sst")) {
                 throw new IOException("Excel shared strings root is invalid");
             }
+
             table = new SharedStrings(part, document, root, children(root, SHEET, "si"));
         }
         return table;
@@ -162,6 +167,7 @@ final class WorkbookText {
 
         // 행·열 숨김과 구조 보호 대상은 검증 한도에 포함하되 번역에서는 제외한다.
         private void collect(boolean visible) throws IOException {
+            // 표시 시트의 수식·병합 보호 범위를 먼저 계산해, 이후 셀을 읽을 때 변환 여부를 한 번만 판단한다.
             Addresses protection = visible ? protect() : null;
             BitSet hiddenColumns = visible ? hiddenColumns() : new BitSet();
             columns = visible ? new WorkbookLayout.Columns(root, MAX_COLUMN) : null;
@@ -172,6 +178,8 @@ final class WorkbookText {
                 if (number <= rowNumber || number < 1 || number > MAX_ROW) {
                     throw new IOException("Excel worksheet rows are out of order");
                 }
+
+                // 원래 행 번호가 증가하는 것을 확인한 뒤 범위 이벤트를 해당 행까지 진행한다.
                 rowNumber = number;
                 boolean display = visible && !OfficeParts.enabled(row.getAttribute("hidden"));
                 if (display) {
@@ -186,15 +194,18 @@ final class WorkbookText {
                                 DocumentFormatPort.Rejection.DOCUMENT_SHEET_CELL_LIMIT,
                                 "Excel worksheet cell limit exceeded");
                     }
+
                     String reference = cell.getAttribute("r");
                     Cell address = reference.isEmpty() ? new Cell(rowNumber, nextColumn) : cell(reference);
                     if (address.row() != rowNumber || address.column() < nextColumn || address.column() > MAX_COLUMN) {
                         throw new IOException("Excel worksheet cells are out of order");
                     }
+
                     nextColumn = address.column() + 1;
                     if (child(cell, SHEET, "f") != null) {
                         hasFormula = true;
-                    } else if (display && !hiddenColumns.get(address.column())
+                    } else if (display
+                            && !hiddenColumns.get(address.column())
                             && !protection.contains(address.column())) {
                         String position = reference.isEmpty() ? rowNumber + ":" + address.column() : reference;
                         collectCell(cell, address.column(), location + "/" + position, wrapRow);
@@ -203,9 +214,10 @@ final class WorkbookText {
             }
         }
 
-        // 병합 앵커, 테이블 헤더와 피벗 결과가 유지되도록 번역 금지 좌표 범위를 만든다.
+        // 수식 결과, 병합의 연속 셀, 테이블 헤더와 피벗 결과를 보호한다. 병합 앵커 자체는 좌표 보호에서 제외한다.
         private Addresses protect() throws IOException {
             Addresses protectedCells = new Addresses();
+            // 참조 셀의 실제 타입을 보기 전에 수식과 병합 범위부터 설정해 캐시된 문자열을 일반 텍스트로 해석하지 않게 한다.
             protectFormulaRanges(protectedCells);
             for (Element merge : children(child(root, SHEET, "mergeCells"), SHEET, "mergeCell")) {
                 Range area = range(OfficeParts.required(merge, "ref"));
@@ -224,6 +236,7 @@ final class WorkbookText {
                     if (!is(table, SHEET, "table")) {
                         throw new IOException("Excel table root is invalid");
                     }
+
                     Range area = range(OfficeParts.required(table, "ref"));
                     int headerRows = optionalNumber(table.getAttribute("headerRowCount"), 1,
                             area.lastRow() - area.firstRow() + 1);
@@ -237,6 +250,7 @@ final class WorkbookText {
                     if (!is(pivot, SHEET, "pivotTableDefinition") || pivotRange == null) {
                         throw new IOException("Excel pivot table location is invalid");
                     }
+
                     Range area = range(OfficeParts.required(pivotRange, "ref"));
                     protectedCells.add(area.firstRow(), area.lastRow(), area.firstColumn(), area.lastColumn());
                 }
@@ -251,6 +265,7 @@ final class WorkbookText {
             if (data == null) {
                 return;
             }
+
             var formulas = data.getElementsByTagNameNS(SHEET, "f");
             for (int index = 0; index < formulas.getLength(); index++) {
                 Element formula = (Element) formulas.item(index);
@@ -269,11 +284,14 @@ final class WorkbookText {
                 if (!OfficeParts.enabled(column.getAttribute("hidden"))) {
                     continue;
                 }
+
                 int first = optionalNumber(OfficeParts.required(column, "min"), 0, MAX_COLUMN);
                 int last = optionalNumber(OfficeParts.required(column, "max"), 0, MAX_COLUMN);
                 if (first < 1 || last < first) {
                     throw new IOException("Excel hidden column range is invalid");
                 }
+
+                // OOXML의 마지막 열도 포함한다. BitSet은 끝이 제외되므로 다음 열까지 전달한다.
                 hidden.set(first, last + 1);
             }
             return hidden;
@@ -298,10 +316,12 @@ final class WorkbookText {
                     if (shared == null || value == null) {
                         throw new IOException("Excel shared cell has no shared string");
                     }
+
                     int index = optionalNumber(value.getTextContent(), -1, shared.originals.size() - 1);
                     if (index < 0) {
                         throw new IOException("Excel shared string index is missing");
                     }
+
                     shared.collect(WorkbookText.this, index,
                             new CellPatch(cell, value, this, column, address, wrapRow));
                 }
@@ -353,6 +373,7 @@ final class WorkbookText {
                 return;
             }
 
+            // 원본은 숨겨진 셀도 참조하므로 그대로 두고, 표시 셀에 연결될 별도 복사본을 계획한다.
             Element copy = (Element) originals.get(originalIndex).cloneNode(true);
             String address = patch.address();
             List<Element> runs = workbook.stringRuns(copy, address);
@@ -365,6 +386,7 @@ final class WorkbookText {
         // 기존 항목을 덮어쓰지 않고 번역본을 덧붙이며 기존 공유 문자열의 참조 개수는 유지한다.
         private void append(WorkbookText workbook, Element copy, List<Element> runs, List<CellPatch> cells)
                 throws IOException {
+            // 번역 문자열을 검증한 뒤 공유 목록에 추가한다. 먼저 인덱스가 존재해야 표시 셀을 안전하게 옮길 수 있다.
             validateCellString(runs);
             Element extension = child(root, SHEET, "extLst");
             root.insertBefore(copy, extension);
@@ -373,6 +395,7 @@ final class WorkbookText {
                 root.setAttribute("uniqueCount", Integer.toString(nextIndex));
             }
 
+            // 번역 대상 주소만 새 인덱스로 전환하고 해당 시트의 배치 속성과 변경 기록을 갱신한다.
             workbook.parts.changed(part, document);
             workbook.warnFormula();
             WorkbookLayout.TextWidth text = WorkbookLayout.measure(runs);
@@ -391,6 +414,7 @@ final class WorkbookText {
             throw new IOException("Invalid Excel cell reference");
         }
 
+        // 주소 문법을 확인한 뒤 열 문자를 1부터 시작하는 번호로 바꾸고 실제 시트 범위를 검사한다.
         String letters = match.group(1);
         int column = 0;
         for (int index = 0; index < letters.length(); index++) {
@@ -409,6 +433,7 @@ final class WorkbookText {
         if (ends.length < 1 || ends.length > 2) {
             throw new IOException("Invalid Excel cell range");
         }
+
         Cell first = cell(ends[0]);
         Cell last = cell(ends[ends.length - 1]);
         if (first.row() > last.row() || first.column() > last.column()) {
@@ -422,6 +447,7 @@ final class WorkbookText {
         if (value.isEmpty()) {
             return fallback;
         }
+
         try {
             int parsed = Integer.parseInt(value.strip());
             if (parsed >= 0 && parsed <= maximum) {

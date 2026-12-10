@@ -1,6 +1,6 @@
 package jp.co.translacatdocument;
 
-import jp.co.translacat.domain.documenttranslation.DocumentWorkerConfiguration;
+import jp.co.translacat.domain.documenttranslation.config.DocumentWorkerConfiguration;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.context.PropertyPlaceholderAutoConfiguration;
@@ -44,6 +44,7 @@ public class DocumentWorkerApplication {
      */
     public static void main(String[] args) {
         var application = new SpringApplication(DocumentWorkerApplication.class);
+        // Spring의 외부 설정을 읽기 전에 문서 워커 전용 설정 이름을 기본값으로 등록한다.
         application.setDefaultProperties(Map.of(
                 "spring.config.name", "document-worker",
                 "spring.main.banner-mode", "off",
