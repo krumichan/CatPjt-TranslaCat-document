@@ -194,6 +194,7 @@ public final class AiDocumentTranslationGateway implements DocumentTranslationGa
             List<DocumentFormatPort.Segment> segments,
             long providerMillis,
             boolean japaneseToEnglish) throws Failure {
+        // 먼저 문서 조각을 ID가 붙은 데이터로 구성한다. 뒤에서 고정 지시를 만들 때 원문의 어느 부분도 지시에 합치지 않는다.
         var payload = mapper.createObjectNode();
         payload.put("sourceLanguage", sourceLanguage);
         payload.put("targetLanguage", targetLanguage);
@@ -207,6 +208,7 @@ public final class AiDocumentTranslationGateway implements DocumentTranslationGa
             }
         }
 
+        // 한 배치의 시간·호출 한도와 응답 구조를 묶어, 요청 전체가 직렬화된 뒤에만 호출자가 보낼 수 있게 한다.
         try {
             var command = mapper.createObjectNode();
             command.put("traceId", jobId + ":" + batchNo);
@@ -237,6 +239,7 @@ public final class AiDocumentTranslationGateway implements DocumentTranslationGa
             return failure(Reason.TIMEOUT);
         }
 
+        // 재시도 가능성이 있는 상태에서만 본문의 고정 필드를 읽는다. 지정 값은 상한에 맞춰 호출자에게 전달한다.
         if (status == 502 || status == 503 || status == 429) {
             JsonNode detail = readErrorDetail(body);
             if (status == 502 && detail.path("retryable").isBoolean() && !detail.path("retryable").booleanValue()) {
@@ -399,6 +402,7 @@ public final class AiDocumentTranslationGateway implements DocumentTranslationGa
                 || !translated.codePoints().allMatch(AiDocumentTranslationGateway::validXmlCodePoint)) {
             return TextValidationFailure.INVALID_XML_OR_LENGTH;
         }
+        // XML에 넣을 수 있는 길이와 문자임을 확인한 뒤 원래 표시 제어와 새로 섞인 모델 표시를 검사한다.
         if (!layoutControls(source).equals(layoutControls(translated))) {
             return TextValidationFailure.LAYOUT_CONTROLS;
         }
@@ -407,8 +411,11 @@ public final class AiDocumentTranslationGateway implements DocumentTranslationGa
                 || occurrences(translated, "⁇") > occurrences(source, "⁇")) {
             return TextValidationFailure.NEW_MARKER;
         }
+
+        // 번역할 문자가 있으면 빈 결과를 거절하고, 숫자나 기호만 있으면 원문과 정확히 일치해야 한다.
         if (source.codePoints().anyMatch(Character::isLetter)) {
-            return translated.codePoints().anyMatch(Character::isLetterOrDigit) ? null : TextValidationFailure.NO_TRANSLATED_WORD;
+            return translated.codePoints().anyMatch(Character::isLetterOrDigit)
+                    ? null : TextValidationFailure.NO_TRANSLATED_WORD;
         }
         return source.equals(translated) ? null : TextValidationFailure.ALTERED_NONLETTER;
     }
