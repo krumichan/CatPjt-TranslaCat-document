@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OfficeOutputLimitTest {
+    // 단일 쓰기와 배열 쓰기가 실제 압축 스트림의 바이트 한도를 동일하게 적용하는지 확인한다.
     @Test
     void refusesAnyAttemptToWriteBeyondTheLimit() throws IOException {
         // 준비: 작은 상한을 사용해 실제 바이트 쓰기 경계를 확인한다.
